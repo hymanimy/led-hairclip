@@ -1,12 +1,11 @@
 #include <Arduino.h> 
 #include <TFT_eSPI.h> // for driving display
-#include <iterator>
+#include <WiFi.h>
+#include "secrets.h"
 
-constexpr int BACKLIGHT_PIN = 38; // `#define BACKLIGHT_PIN 38` does same
 constexpr int LCD_POWER_CONTROL = 15;
 
-constexpr int BUTTON_PIN = 0; 
-int cur_button_state; 
+constexpr int BUTTON_PIN = 0;
 int prev_button_state; 
 
 TFT_eSPI tft; // represents the screen 
@@ -14,7 +13,6 @@ TFT_eSprite canvas = TFT_eSprite(&tft);
 
 int text_x; 
 int text_y; 
-int text_width;
 constexpr int PIXEL_FONT = 1;
 const uint16_t magenta = tft.color565(255, 0, 255);
 const uint16_t teal    = tft.color565(0, 200, 200);
@@ -44,8 +42,12 @@ void setup () {
     // Button setup
     pinMode(BUTTON_PIN, INPUT_PULLUP); // read button state ()
     Serial.begin(115200); // 
-    cur_button_state = digitalRead(BUTTON_PIN);
-    prev_button_state = cur_button_state;
+    prev_button_state = digitalRead(BUTTON_PIN);
+
+    // WIFI setup
+    WiFi.softAP(AP_SSID, AP_PASSWORD); // starts the network, returning true on success
+    // WiFi.softAPIP(); // returns board's address on that network. 
+    // WiFi.softAPgetStationNum(); // returns how many devices are connected.
 
 
     // Drawing and canvas init 
@@ -61,21 +63,16 @@ void setup () {
     mood_index = 0; 
     text_x = 0;
     text_y = tft.height()/2; 
-    canvas.setTextColor(TFT_WHITE, moods[mood_index].colour); // white text, same background as canvas background
     canvas.setTextDatum(ML_DATUM);
     // text = "hangry:(";
     // text_width = canvas.textWidth(text, PIXEL_FONT);
 }
 
 bool button_pressed () {
-    cur_button_state = digitalRead(BUTTON_PIN); 
-    if (cur_button_state == 0 && prev_button_state == 1) {
-        prev_button_state = cur_button_state; 
-        return true;
-    } else {
-        prev_button_state = cur_button_state; 
-        return false;
-    }
+    int cur_button_state = digitalRead(BUTTON_PIN); 
+    bool comp = cur_button_state == 0 && prev_button_state == 1;
+    prev_button_state = cur_button_state;
+    return comp;
 }
 
 void drawBanner (const Mood& mood) {
@@ -87,23 +84,27 @@ void drawBanner (const Mood& mood) {
     if (text_x + canvas.textWidth(mood.text, PIXEL_FONT) > tft.width()) {
         canvas.drawString(mood.text, text_x - tft.width(), text_y, PIXEL_FONT); // Draw a second copy (to create illusion of wrapping)
 
-        // If text is completely out of view, let second copy's position be the main (and only) position
-        if (text_x > tft.width()) {
-            text_x = text_x - tft.width(); 
-        }
     }
     
     canvas.pushSprite(0, 0); // push all drawing to canvas
 }
 
-void loop () {
+void advanceText () {
     text_x = text_x + 5; // shift text along
+    // If text is completely out of view, let second copy's position be the main (and only) position
+    if (text_x > tft.width()) {
+        text_x = text_x - tft.width(); 
+    }
+}
+
+void loop () {
+    advanceText();
 
     if (button_pressed()) {
         mood_index = (mood_index + 1)%(std::size(moods));
         Serial.println(mood_index);
     }
-    
+
     drawBanner(moods[mood_index]); 
     delay(50); 
 }
