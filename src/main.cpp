@@ -1,7 +1,34 @@
-#include <Arduino.h> 
+#include <Arduino.h>
+#include <WebServer.h> // this needs to come before TFT due to a name clash  
 #include <TFT_eSPI.h> // for driving display
 #include <WiFi.h>
 #include "secrets.h"
+
+WebServer server(80);     // 80 is the standard HTTP port
+
+const char* const PAGE = R"(
+    <meta name="viewport" content="width=device-width">
+    <form action="/set">
+    <input name="msg" maxlength="10">
+    <button>Send</button>
+    </form>
+    )";
+
+String custom_text;
+bool show_custom = false; 
+
+void handleRoot() {
+    server.send(200, "text/html", PAGE);
+}
+
+void handleMessage() {
+    String msg = server.arg("msg");
+    Serial.println(msg);
+    custom_text = msg.substring(0,10);
+    show_custom = true;
+    server.send(200, "text/html", PAGE);
+}
+
 
 constexpr int LCD_POWER_CONTROL = 15;
 
@@ -10,6 +37,9 @@ int prev_button_state;
 
 TFT_eSPI tft; // represents the screen 
 TFT_eSprite canvas = TFT_eSprite(&tft);
+
+constexpr uint32_t FRAME_INTERVAL = 50;
+uint32_t last_frame = 0;      // when we last toggled
 
 int text_x; 
 int text_y; 
@@ -20,10 +50,11 @@ const uint16_t orange  = tft.color565(249, 146, 69);
 
 struct Mood{             
   uint16_t colour;         
-  const char* text;   
+  const char* text;
+  const char* text2;    
 };
 
-const Mood moods[] = {{magenta, "hangry:("}, {teal, "fed:)"}, {orange, "skill issue"}};
+const Mood moods[] = {{magenta, "hangry", ":("}, {teal, "fed", ":)"}, {orange, "skill","issue"}};
 int mood_index; 
 
 // notes: 
@@ -48,6 +79,10 @@ void setup () {
     WiFi.softAP(AP_SSID, AP_PASSWORD); // starts the network, returning true on success
     // WiFi.softAPIP(); // returns board's address on that network. 
     // WiFi.softAPgetStationNum(); // returns how many devices are connected.
+
+    server.on("/", handleRoot);
+    server.begin();
+    server.on("/set", handleMessage);
 
 
     // Drawing and canvas init 
@@ -78,11 +113,13 @@ bool button_pressed () {
 void drawBanner (const Mood& mood) {
     canvas.fillSprite(mood.colour); // colour background purple
     canvas.setTextColor(TFT_WHITE, mood.colour); // white text, same background as canvas background
-    canvas.drawString(mood.text, text_x, text_y, PIXEL_FONT); // draw display text to canvas
+    canvas.drawString(mood.text,  text_x, text_y - canvas.fontHeight(PIXEL_FONT)/2, PIXEL_FONT); // draw display text to canvas
+    canvas.drawString(mood.text2, text_x, text_y + canvas.fontHeight(PIXEL_FONT)/2, PIXEL_FONT); // draw display text to canvas
 
     // If right of text is moving off canvas  
     if (text_x + canvas.textWidth(mood.text, PIXEL_FONT) > tft.width()) {
-        canvas.drawString(mood.text, text_x - tft.width(), text_y, PIXEL_FONT); // Draw a second copy (to create illusion of wrapping)
+        canvas.drawString(mood.text,  text_x - tft.width(), text_y - canvas.fontHeight(PIXEL_FONT)/2, PIXEL_FONT); // Draw a second copy (to create illusion of wrapping)
+        canvas.drawString(mood.text2, text_x - tft.width(), text_y + canvas.fontHeight(PIXEL_FONT)/2, PIXEL_FONT); // draw display text to canvas
 
     }
     
@@ -98,15 +135,27 @@ void advanceText () {
 }
 
 void loop () {
-    advanceText();
+
+    server.handleClient();
 
     if (button_pressed()) {
+        show_custom = false; 
         mood_index = (mood_index + 1)%(std::size(moods));
         Serial.println(mood_index);
     }
 
-    drawBanner(moods[mood_index]); 
-    delay(50); 
+    uint32_t now = millis();
+    if (now - last_frame >= FRAME_INTERVAL) {
+        last_frame = now;
+        advanceText();
+        if (show_custom){
+            Mood mood = {magenta, custom_text.c_str(), ""};
+            drawBanner(mood);     
+        } else {
+            drawBanner(moods[mood_index]);     
+        }
+    }
+
 }
 
 // `pio run -t upload` to push the code to the device
