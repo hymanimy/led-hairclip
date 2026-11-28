@@ -1,5 +1,6 @@
 #include <Arduino.h> 
 #include <TFT_eSPI.h> // for driving display
+#include <iterator>
 
 constexpr int BACKLIGHT_PIN = 38; // `#define BACKLIGHT_PIN 38` does same
 constexpr int LCD_POWER_CONTROL = 15;
@@ -13,12 +14,19 @@ TFT_eSprite canvas = TFT_eSprite(&tft);
 
 int text_x; 
 int text_y; 
-constexpr int PIXEL_FONT = 1;
 int text_width;
+constexpr int PIXEL_FONT = 1;
 const uint16_t magenta = tft.color565(255, 0, 255);
 const uint16_t teal    = tft.color565(0, 200, 200);
-int background_colour;
-String text; 
+const uint16_t orange  = tft.color565(249, 146, 69);
+
+struct Mood{             
+  uint16_t colour;         
+  const char* text;   
+};
+
+const Mood moods[] = {{magenta, "hangry:("}, {teal, "fed:)"}, {orange, "skill issue"}};
+int mood_index; 
 
 // notes: 
 // tft.color565(r,g,b) for turning classic RGB into display compatible rgb 
@@ -48,42 +56,36 @@ void setup () {
 
     canvas.setTextSize(5); 
     // tft.setTextDatum(MC_DATUM); // text gets drawn from middle
-    background_colour = magenta;
+    // background_colour = magenta;
 
-    canvas.setTextColor(TFT_WHITE, background_colour); // white text, same background as canvas background
+    mood_index = 0; 
     text_x = 0;
     text_y = tft.height()/2; 
-    text = "hangry:(";
+    canvas.setTextColor(TFT_WHITE, moods[mood_index].colour); // white text, same background as canvas background
+    canvas.setTextDatum(ML_DATUM);
+    // text = "hangry:(";
     // text_width = canvas.textWidth(text, PIXEL_FONT);
 }
 
-void loop () {
-    text_x = text_x + 5; // shift text along
-
-    // Button mechanics: either teal + fed OR magenta + hangry 
+bool button_pressed () {
     cur_button_state = digitalRead(BUTTON_PIN); 
     if (cur_button_state == 0 && prev_button_state == 1) {
-        if (background_colour == magenta) {
-            background_colour = teal; 
-            text = "fed:)";
-        } else {
-            background_colour = magenta;
-            text = "hangry:(";
-        }
-        Serial.println(background_colour);
+        prev_button_state = cur_button_state; 
+        return true;
+    } else {
+        prev_button_state = cur_button_state; 
+        return false;
     }
-    prev_button_state = cur_button_state; 
+}
 
+void drawBanner (const Mood& mood) {
+    canvas.fillSprite(mood.colour); // colour background purple
+    canvas.setTextColor(TFT_WHITE, mood.colour); // white text, same background as canvas background
+    canvas.drawString(mood.text, text_x, text_y, PIXEL_FONT); // draw display text to canvas
 
-
-
-    canvas.fillSprite(background_colour); // colour background purple
-    canvas.setTextColor(TFT_WHITE, background_colour); // white text, same background as canvas background
-    canvas.drawString(text, text_x, text_y, PIXEL_FONT); // draw display text to canvas
-
-    // If right of text is moving off canvas 
-    if (text_x + canvas.textWidth(text, PIXEL_FONT) > tft.width()) {
-        canvas.drawString(text, text_x - tft.width(), text_y, PIXEL_FONT); // Draw a second copy (to create illusion of wrapping)
+    // If right of text is moving off canvas  
+    if (text_x + canvas.textWidth(mood.text, PIXEL_FONT) > tft.width()) {
+        canvas.drawString(mood.text, text_x - tft.width(), text_y, PIXEL_FONT); // Draw a second copy (to create illusion of wrapping)
 
         // If text is completely out of view, let second copy's position be the main (and only) position
         if (text_x > tft.width()) {
@@ -92,6 +94,17 @@ void loop () {
     }
     
     canvas.pushSprite(0, 0); // push all drawing to canvas
+}
+
+void loop () {
+    text_x = text_x + 5; // shift text along
+
+    if (button_pressed()) {
+        mood_index = (mood_index + 1)%(std::size(moods));
+        Serial.println(mood_index);
+    }
+    
+    drawBanner(moods[mood_index]); 
     delay(50); 
 }
 
