@@ -53,9 +53,20 @@ void handleMessage() {
 
 
 constexpr int LCD_POWER_CONTROL = 15;
+constexpr int LEFT_BUTTON_PIN = 0;
+constexpr int RIGHT_BUTTON_PIN = 14; 
+constexpr int BACKLIGHT_PIN = 38; 
 
-constexpr int BUTTON_PIN = 0;
-int prev_button_state; 
+constexpr uint8_t BRIGHTNESS[] = {255, 150, 60, 0};   // full, hi-dim, lo-dim, off
+int brightness_index = 0; 
+
+struct Button {
+    const int PIN; 
+    int prev_state;
+};
+
+Button mood_button = {LEFT_BUTTON_PIN, HIGH}; 
+Button brightness_button = {RIGHT_BUTTON_PIN, LOW}; 
 
 constexpr uint32_t FRAME_INTERVAL = 50;
 uint32_t last_frame = 0;      // when we last toggled
@@ -76,6 +87,7 @@ struct Mood{
 const Mood moods[] = {{magenta, "hangry", ":("}, {teal, "fed", ":)"}, {orange, "skill","issue"}};
 int mood_index; 
 
+
 // notes: 
 // tft.color565(r,g,b) for turning classic RGB into display compatible rgb 
 
@@ -90,9 +102,12 @@ void setup () {
     digitalWrite(LCD_POWER_CONTROL, HIGH); // power the display 
     
     // Button setup
-    pinMode(BUTTON_PIN, INPUT_PULLUP); // read button state ()
-    Serial.begin(115200); // 
-    prev_button_state = digitalRead(BUTTON_PIN);
+    pinMode(LEFT_BUTTON_PIN, INPUT_PULLUP); // read button state ()
+    pinMode(RIGHT_BUTTON_PIN, INPUT_PULLUP); 
+
+    Serial.begin(115200); 
+    mood_button.prev_state = digitalRead(mood_button.PIN);
+    brightness_button.prev_state = digitalRead(brightness_button.PIN);
 
     // WIFI setup
     WiFi.softAP(AP_SSID, AP_PASSWORD); // starts the network, returning true on success
@@ -106,6 +121,7 @@ void setup () {
 
     // Drawing and canvas init 
     tft.init();  // starts the display controller
+    analogWrite(38, BRIGHTNESS[brightness_index]); 
     tft.setRotation(1);
 
     canvas.createSprite(tft.width(), tft.height());           // once, in setup() after init and rotation
@@ -118,12 +134,19 @@ void setup () {
     canvas.setTextDatum(ML_DATUM);
 }
 
-bool button_pressed () {
-    int cur_button_state = digitalRead(BUTTON_PIN); 
-    bool comp = cur_button_state == 0 && prev_button_state == 1;
-    prev_button_state = cur_button_state;
+bool button_pressed(Button& button) {
+    int cur_button_state = digitalRead(button.PIN); 
+    bool comp = cur_button_state == 0 && button.prev_state == 1;
+    button.prev_state = cur_button_state;
     return comp;
 }
+
+// bool button_pressed () {
+//     int cur_button_state = digitalRead(LEFT_BUTTON_PIN); 
+//     bool comp = cur_button_state == 0 && prev_button_state == 1;
+//     prev_button_state = cur_button_state;
+//     return comp;
+// }
 
 void drawMood(const Mood& mood, int text_x, int text_y) {
     if (mood.text2[0] == '\0') {
@@ -163,10 +186,17 @@ void loop () {
 
     server.handleClient();
 
-    if (button_pressed()) {
+    // If mood button pressed, change cycle mood
+    if (button_pressed(mood_button)) {
         show_custom = false; 
         mood_index = (mood_index + 1)%(std::size(moods));
         Serial.println(mood_index);
+    }
+
+    // If brightness button pressed, cycle brightness
+    if (button_pressed(brightness_button)) {
+        brightness_index = (brightness_index + 1)%(std::size(BRIGHTNESS));
+        analogWrite(38, BRIGHTNESS[brightness_index]);
     }
 
     uint32_t now = millis();
