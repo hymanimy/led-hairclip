@@ -3,28 +3,50 @@
 #include <TFT_eSPI.h> // for driving display
 #include <WiFi.h>
 #include "secrets.h"
+#include <tuple>
 
 WebServer server(80);     // 80 is the standard HTTP port
 
+
+// TODO: as the webpage gets more advanced need to move this to its own file
 const char* const PAGE = R"(
     <meta name="viewport" content="width=device-width">
     <form action="/set">
-    <input name="msg" maxlength="10">
+    <input name="msg" maxlength="21">
+    <input type="color" name = "colour">
     <button>Send</button>
     </form>
     )";
 
-String custom_text;
-bool show_custom = false; 
+String custom_text1; // variable for storing custom text from webpage 
+String custom_text2; // variable for storing custom text from webpage 
+uint16_t custom_colour;
+bool show_custom = false; // corresponding flag 
+
+TFT_eSPI tft; // represents the screen 
+TFT_eSprite canvas = TFT_eSprite(&tft);
+
+std::tuple<String,String> splitAtSpace(String s) {
+    s.trim(); // get rid of whitespace
+    int spaceIndex = s.indexOf(' '); 
+    if (spaceIndex == -1) {
+        return std::make_tuple(s.substring(0,10), ""); 
+    }
+    return std::make_tuple(s.substring(0, spaceIndex).substring(0,10), s.substring(spaceIndex + 1).substring(0,10));
+}
 
 void handleRoot() {
     server.send(200, "text/html", PAGE);
 }
 
 void handleMessage() {
-    String msg = server.arg("msg");
-    Serial.println(msg);
-    custom_text = msg.substring(0,10);
+    String msg = server.arg("msg"); // get user's message from the webpage
+    Serial.println(msg); // print for diagnostics
+    String colour = server.arg("colour"); // get colour from the webpage
+    Serial.println(colour);
+    long hex = strtol(colour.c_str() + 1, nullptr, 16); // get the pointer to the start of colour, +1 shifts to next char (skipping #), convert to long hex
+    std::tie(custom_text1, custom_text2) = splitAtSpace(msg);
+    custom_colour = tft.color24to16(hex); 
     show_custom = true;
     server.send(200, "text/html", PAGE);
 }
@@ -34,9 +56,6 @@ constexpr int LCD_POWER_CONTROL = 15;
 
 constexpr int BUTTON_PIN = 0;
 int prev_button_state; 
-
-TFT_eSPI tft; // represents the screen 
-TFT_eSprite canvas = TFT_eSprite(&tft);
 
 constexpr uint32_t FRAME_INTERVAL = 50;
 uint32_t last_frame = 0;      // when we last toggled
@@ -50,7 +69,7 @@ const uint16_t orange  = tft.color565(249, 146, 69);
 
 struct Mood{             
   uint16_t colour;         
-  const char* text;
+  const char* text1;
   const char* text2;    
 };
 
@@ -91,16 +110,12 @@ void setup () {
 
     canvas.createSprite(tft.width(), tft.height());           // once, in setup() after init and rotation
 
-    canvas.setTextSize(5); 
-    // tft.setTextDatum(MC_DATUM); // text gets drawn from middle
-    // background_colour = magenta;
+    canvas.setTextSize(5);
 
     mood_index = 0; 
     text_x = 0;
     text_y = tft.height()/2; 
     canvas.setTextDatum(ML_DATUM);
-    // text = "hangry:(";
-    // text_width = canvas.textWidth(text, PIXEL_FONT);
 }
 
 bool button_pressed () {
@@ -110,17 +125,27 @@ bool button_pressed () {
     return comp;
 }
 
+void drawMood(const Mood& mood, int text_x, int text_y) {
+    if (mood.text2[0] == '\0') {
+        // If the second string is empty, draw the string in the centre 
+        canvas.drawString(mood.text1,  text_x, text_y, PIXEL_FONT); // Only one line -> centre of canvas
+    } else {
+        // symmetrically centred 
+        canvas.drawString(mood.text1,  text_x, text_y - canvas.fontHeight(PIXEL_FONT)/2, PIXEL_FONT); // draw display text1 to canvas
+        canvas.drawString(mood.text2, text_x, text_y + canvas.fontHeight(PIXEL_FONT)/2, PIXEL_FONT); // draw display text1 to canvas
+    }
+}
+
 void drawBanner (const Mood& mood) {
     canvas.fillSprite(mood.colour); // colour background purple
-    canvas.setTextColor(TFT_WHITE, mood.colour); // white text, same background as canvas background
-    canvas.drawString(mood.text,  text_x, text_y - canvas.fontHeight(PIXEL_FONT)/2, PIXEL_FONT); // draw display text to canvas
-    canvas.drawString(mood.text2, text_x, text_y + canvas.fontHeight(PIXEL_FONT)/2, PIXEL_FONT); // draw display text to canvas
+    canvas.setTextColor(TFT_WHITE, mood.colour); // white text1, same background as canvas background
 
-    // If right of text is moving off canvas  
-    if (text_x + canvas.textWidth(mood.text, PIXEL_FONT) > tft.width()) {
-        canvas.drawString(mood.text,  text_x - tft.width(), text_y - canvas.fontHeight(PIXEL_FONT)/2, PIXEL_FONT); // Draw a second copy (to create illusion of wrapping)
-        canvas.drawString(mood.text2, text_x - tft.width(), text_y + canvas.fontHeight(PIXEL_FONT)/2, PIXEL_FONT); // draw display text to canvas
+    drawMood(mood, text_x, text_y); 
 
+    // If text (either line) is rolling off canvas, draw a second version coming from the LHS
+    if (text_x + canvas.textWidth(mood.text1, PIXEL_FONT) > tft.width() || 
+        text_x + canvas.textWidth(mood.text2, PIXEL_FONT) > tft.width()) {
+        drawMood(mood, text_x - tft.width(), text_y); 
     }
     
     canvas.pushSprite(0, 0); // push all drawing to canvas
@@ -149,9 +174,11 @@ void loop () {
         last_frame = now;
         advanceText();
         if (show_custom){
-            Mood mood = {magenta, custom_text.c_str(), ""};
+            // Create a custom mood
+            Mood mood = {custom_colour, custom_text1.c_str(), custom_text2.c_str()};
             drawBanner(mood);     
         } else {
+            // Use a preset mood
             drawBanner(moods[mood_index]);     
         }
     }
